@@ -13,6 +13,7 @@ import requests
 
 sys.path.insert(0, os.path.dirname(__file__))
 import flra
+from hf_retry import hf_retry
 
 UA = "abigailhaddad-research (github.com/abigailhaddad/flra-decisions)"
 REPO = "abigailhaddad/flra-decisions"
@@ -45,7 +46,7 @@ def main():
     dry = "--dry-run" in sys.argv
     out, summary = {}, {}
     for name, (url, parser) in KINDS.items():
-        old = pd.read_parquet(f"https://huggingface.co/datasets/{REPO}/resolve/main/{name}.parquet")
+        old = hf_retry(pd.read_parquet, f"https://huggingface.co/datasets/{REPO}/resolve/main/{name}.parquet")
         new = fetch_new(url, parser)
         merged = merge(old, new)
         if len(merged) < len(old):
@@ -63,8 +64,8 @@ def main():
     for name, df in out.items():
         df.to_parquet(f"out/{name}.parquet", index=False)
         ops.append(CommitOperationAdd(path_in_repo=f"{name}.parquet", path_or_fileobj=f"out/{name}.parquet"))
-    HfApi().create_commit(repo_id=REPO, repo_type="dataset", operations=ops,
-                          commit_message="Refresh: " + ", ".join(f"+{v['added']} {k}" for k, v in summary.items()))
+    hf_retry(HfApi().create_commit, repo_id=REPO, repo_type="dataset", operations=ops,
+             commit_message="Refresh: " + ", ".join(f"+{v['added']} {k}" for k, v in summary.items()))
 
 
 if __name__ == "__main__":

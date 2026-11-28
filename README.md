@@ -2,7 +2,9 @@
 
 A table of every decision on the Federal Labor Relations Authority's two public listings (Authority decisions and Federal Service Impasses Panel decisions), on Hugging Face: https://huggingface.co/datasets/abigailhaddad/flra-decisions. Not affiliated with the FLRA.
 
-Metadata and links only (citation, dates, case number, parties, PDF and HTML links). A daily GitHub Action adds new decisions.
+Metadata and links only (citation, dates, case number, parties, PDF and HTML links).
+
+New decisions are added by a daily GitHub Action (`.github/workflows/refresh.yml`). It is switched off as of 2026-11-28 and has not yet completed a run, so the Authority table stops at decisions issued 2026-10-30 (FLRA has since posted 74 FLRA No. 90 and No. 91, issued 2026-11-20). flra.gov answers 403 to GitHub's Azure-hosted runners whatever the User-Agent, and 200 to runners that reach it from AWS addresses. The job runs on `ubuntu-24.04`, which got an AWS address in most tries on 2026-11-28, and tries again on a fresh runner up to three times.
 
 ## Decision text
 
@@ -24,7 +26,7 @@ Pages FLRA serves incorrectly are listed by hand in `src/build_text.py`. `PAGE_I
     python src/build_text.py          # -> out/decision_text.parquet and out/text_report.json
     python src/check_text.py 30       # live spot-check -> checks/text_sample_<date>.md
 
-The daily job does not add text yet.
+The daily job does not add text yet: decisions it adds get rows in the two tables but none in `decision_text.parquet`.
 
 ## Run it
 

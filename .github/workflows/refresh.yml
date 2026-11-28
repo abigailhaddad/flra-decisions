@@ -3,6 +3,13 @@ name: Refresh FLRA decisions
 # Daily 11:05 UTC: read the first 5 pages of each FLRA listing (10 requests, 2 seconds apart), add new
 # decisions to the Hugging Face tables, upload only if something was added. Needs the HF_TOKEN secret
 # (write access to abigailhaddad/flra-decisions). A failed run emails the owner.
+#
+# flra.gov's load balancer (server: awselb/2.0) answers 403 to every request from GitHub's Azure-hosted
+# runners, whatever the User-Agent, and 200 to runners whose traffic leaves from AWS addresses. On
+# 2026-11-28 the ubuntu-24.04 label got an AWS address in 13 of 16 jobs; ubuntu-latest, ubuntu-22.04 and
+# ubuntu-24.04-arm got Azure addresses in all 12 tried. So the refresh runs on ubuntu-24.04 and, if FLRA
+# refuses it, tries again on a fresh runner, up to three times. A refused fetch uploads nothing, so a retry
+# is safe. If the tests fail, or all three tries fail, the run fails and an issue is opened.
 
 on:
   schedule:
@@ -10,27 +17,73 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  issues: write
+  contents: read
 
 concurrency:
   group: refresh
   cancel-in-progress: false
 
 jobs:
-  refresh:
-    runs-on: ubuntu-latest
+  try1:
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      ok: ${{ steps.refresh.outcome == 'success' }}
     env:
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
-    steps:
+    steps: &try_steps
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install -r requirements-dev.txt
       - run: python -m pytest -q tests
-      - run: python src/refresh.py
+      - run: echo "runner address $(curl -4 -s --max-time 10 https://api.ipify.org || echo unknown)"
+      - id: refresh
+        continue-on-error: true
+        run: python src/refresh.py
+
+  try2:
+    needs: try1
+    if: needs.try1.outputs.ok != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      ok: ${{ steps.refresh.outcome == 'success' }}
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+    steps: *try_steps
+
+  try3:
+    needs: try2
+    if: needs.try2.outputs.ok != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      ok: ${{ steps.refresh.outcome == 'success' }}
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+    steps: *try_steps
+
+  report:
+    needs: [try1, try2, try3]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Did a try succeed?
+        run: |
+          echo "try1=${{ needs.try1.result }}/${{ needs.try1.outputs.ok }} try2=${{ needs.try2.result }}/${{ needs.try2.outputs.ok }} try3=${{ needs.try3.result }}/${{ needs.try3.outputs.ok }}"
+          if [ "${{ needs.try1.outputs.ok }}" = true ] || [ "${{ needs.try2.outputs.ok }}" = true ] || [ "${{ needs.try3.outputs.ok }}" = true ]; then
+            echo "refresh succeeded"
+          else
+            echo "no try succeeded"; exit 1
+          fi
 
       # GitHub disables scheduled workflows in a public repo after 60 days with no commits.
       - name: Keepalive commit

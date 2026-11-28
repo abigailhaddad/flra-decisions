@@ -4,7 +4,7 @@ A table of every decision on the Federal Labor Relations Authority's two public 
 
 Metadata and links only (citation, dates, case number, parties, PDF and HTML links).
 
-New decisions are added by a daily GitHub Action (`.github/workflows/refresh.yml`). It is switched off as of 2026-11-28 and has not yet completed a run, so the Authority table stops at decisions issued 2026-10-30 (FLRA has since posted 74 FLRA No. 90 and No. 91, issued 2026-11-20). flra.gov answers 403 to GitHub's Azure-hosted runners whatever the User-Agent, and 200 to runners that reach it from AWS addresses. The job runs on `ubuntu-24.04`, which got an AWS address in most tries on 2026-11-28, and tries again on a fresh runner up to three times.
+New decisions are added by a daily GitHub Action (`.github/workflows/refresh.yml`). flra.gov answers 403 to GitHub's Azure-hosted runners whatever the User-Agent, and 200 to runners that reach it from AWS addresses, so the job runs on `ubuntu-24.04` (which mostly gets an AWS address) and tries again on a fresh runner up to three times. If all three are refused, nothing is uploaded and the run opens an issue.
 
 ## Decision text
 

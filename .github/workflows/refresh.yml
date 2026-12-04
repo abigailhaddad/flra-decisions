@@ -39,7 +39,7 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements-dev.txt
       - run: python -m pytest -q tests
-      - run: sudo apt-get install -y --no-install-recommends poppler-utils  # pdftotext, for decisions whose page has no body
+      - run: sudo apt-get install -y --no-install-recommends poppler-utils tesseract-ocr  # pdftotext/pdftoppm for decisions whose page has no body; tesseract for scanned PDFs
       - run: echo "runner address $(curl -4 -s --max-time 10 https://api.ipify.org || echo unknown)"
       - id: refresh
         continue-on-error: true

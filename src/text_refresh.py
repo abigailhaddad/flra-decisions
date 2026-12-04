@@ -5,7 +5,7 @@ added after the 2026-11-16 build had no text row (74 FLRA 680, 74 FLRA 668, 2026
 
 needs_text(...) picks the rows to (re)fetch: no text row at all, or a row whose status says the fetch
 did not finish. build_row(...) fetches the decision's page (and its PDF when the page has no body), applies the
-same rules as src/build_text.py, and always returns a row with a text_status; a failure is a status
+same rules as src/build_text.py (a PDF with no text layer is OCR'd, src/ocr.py, status ok_ocr), and always returns a row with a text_status; a failure is a status
 ("fetch_error" for a timeout, 5xx, refusal or unreadable PDF; "http_error" for 404/410), with the reason in
 text_note, never an exception and never a skipped row. update_text(...) does this for a capped number of rows
 per run and returns the new text table. The PDF goes to a temp directory that is deleted at once.
@@ -19,6 +19,7 @@ import pandas as pd
 import requests
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ocr
 import text as textmod
 from build_text import PAGE_INCOMPLETE, PAGE_WRONG_DECISION, case_check
 from fsip_parties import parties_from_page
@@ -106,6 +107,16 @@ def build_row(r, get, now=None):
         except (OSError, RuntimeError) as e:  # includes pdftotext not installed
             return _row(r, "fetch_error", "none", "", f"pdf unreadable: {e}", now), parties
         why = "" if ptxt else "pdf has no text layer (scan)"
+        if not ptxt:  # image scan: OCR it. A failed OCR is a retryable fetch_error, never a wrong status.
+            try:
+                otxt = ocr.ocr_pdf_bytes(pbody)
+            except (OSError, RuntimeError) as e:
+                return _row(r, "fetch_error", "none", "", f"ocr failed: {e}", now), parties
+            if otxt and bad and case_check(r["table"], r["case_number"], otxt) == "none":
+                otxt, why = "", "ocr text lacks the row's case number"
+            if otxt:
+                return _row(r, "ok_ocr", "ocr", otxt, "OCR of a scanned PDF; may contain recognition errors", now), parties
+            why = "pdf is a scan and OCR found no text" if why.startswith("pdf has no text layer") else why
         if ptxt and bad and case_check(r["table"], r["case_number"], ptxt) == "none":
             ptxt, why = "", "pdf text lacks the row's case number"
     if ptxt:

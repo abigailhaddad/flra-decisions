@@ -7,13 +7,13 @@ not the refresh's own memory, so it also catches a refresh that "succeeded" but 
 
 Checks (each prints PASS/FAIL, and the rows behind a FAIL are listed):
   1 text_row_for_every_decision     every Authority and FSIP decision has a decision_text row
-  2 recent_decisions_have_text      every decision issued in the last RECENT_DAYS has text_status ok or ok_pdf
+  2 recent_decisions_have_text      every decision issued in the last RECENT_DAYS has text_status ok, ok_pdf or ok_ocr
   3 recent_fsip_have_parties        every FSIP decision issued in the last RECENT_DAYS has `parties`
   4 recent_authority_fields         recent Authority rows have citation, case_number, issuance_date, parties_or_detail
   5 source_not_stale                the newest decision in either table is not older than STALE_DAYS
 
-"Recent" is by issuance date, because the tables carry no added-on date. A decision whose only text is a scanned
-PDF stays at status empty and so fails check 2 for RECENT_DAYS days; that is deliberate (someone should look).
+"Recent" is by issuance date, because the tables carry no added-on date. A scanned PDF is OCR'd (ok_ocr); one that
+OCR cannot read stays empty and fails check 2 for RECENT_DAYS days; that is deliberate (someone should look).
 """
 import os, sys
 from datetime import date, timedelta
@@ -30,7 +30,7 @@ RECENT_DAYS = 14
 # 2026-10-30 and 2026-11-20. 60 flags a dead source or a broken listing parser, and will false-alarm in a
 # rare quiet stretch (the 83-day gap once).
 STALE_DAYS = 60
-OK_STATUSES = {"ok", "ok_pdf"}
+OK_STATUSES = {"ok", "ok_pdf", "ok_ocr"}
 AUTHORITY_REQUIRED = ["citation", "case_number", "issuance_date", "parties_or_detail"]
 REPO = "abigailhaddad/flra-decisions"
 LIST_LIMIT = 15  # rows shown per failing check
@@ -62,7 +62,7 @@ def run_checks(authority, fsip, texts, today=None):
     rec = allrows[allrows.issuance_date.astype(str) >= recent_from]
     not_ok = [label(r) + f" -> {have.get(r.html_url, 'no row')}" for r in rec.itertuples()
               if have.get(r.html_url) not in OK_STATUSES]
-    add("recent_decisions_have_text", not_ok, len(rec), f"decisions of the last {RECENT_DAYS} days lack ok/ok_pdf text")
+    add("recent_decisions_have_text", not_ok, len(rec), f"decisions of the last {RECENT_DAYS} days lack ok/ok_pdf/ok_ocr text")
 
     rf = fsip[fsip.issuance_date.astype(str) >= recent_from]
     nop = [f"{r.case_number} ({r.issuance_date}) {r.html_url}" for r in rf.itertuples() if not str(r.parties or "").strip()]

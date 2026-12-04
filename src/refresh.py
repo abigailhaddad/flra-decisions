@@ -6,6 +6,11 @@
 New decisions appear at the top of each listing (sorted newest first), so the first PAGES pages are enough.
 Rows are keyed by html_url; new wins, rows no longer listed are kept. The run stops without uploading if a
 fetch fails, a page parses to nothing, or the merge would shrink a table.
+
+Then, in the same run, text is fetched for every decision without a decision_text row and for earlier
+failures (src/text_refresh.py), FSIP `parties` are filled from each page's title (src/fsip_parties.py), and
+all three tables are uploaded together if anything changed. A text failure is recorded as a row status, not
+raised. src/health.py runs afterwards (separate workflow step) and fails the run if the data has a gap.
 """
 import os, sys, time
 import pandas as pd
@@ -14,6 +19,7 @@ import requests
 sys.path.insert(0, os.path.dirname(__file__))
 import flra
 from hf_retry import hf_retry
+import text_refresh
 
 UA = "abigailhaddad-research (github.com/abigailhaddad/flra-decisions)"
 REPO = "abigailhaddad/flra-decisions"
@@ -23,7 +29,14 @@ KINDS = {"authority_decisions": ("https://www.flra.gov/decisions/authority-decis
 
 
 def merge(old, new):
-    """New wins by html_url; rows only in old are kept."""
+    """New wins by html_url; rows only in old are kept. One exception: the FSIP listing leaves `parties` empty,
+    so a non-empty `parties` already in old is not overwritten by an empty one from the listing."""
+    if "parties" in new.columns and "parties" in old.columns:
+        prev = old.set_index("html_url")["parties"]
+        prev = prev[prev.fillna("").astype(str).str.strip() != ""]
+        new = new.copy()
+        blank = new["parties"].fillna("").astype(str).str.strip() == ""
+        new.loc[blank, "parties"] = new.loc[blank, "html_url"].map(prev).fillna(new.loc[blank, "parties"])
     kept = old[~old["html_url"].isin(set(new["html_url"]))]
     return pd.concat([new, kept], ignore_index=True)
 
@@ -54,18 +67,29 @@ def main():
         assert merged["html_url"].is_unique
         out[name] = merged
         summary[name] = {"rows": len(merged), "added": len(merged) - len(old)}
+    texts = hf_retry(pd.read_parquet, f"https://huggingface.co/datasets/{REPO}/resolve/main/decision_text.parquet")
+    texts, parties, tsum = text_refresh.update_text(out["authority_decisions"], out["fsip_decisions"], texts,
+                                                    text_refresh.Fetcher())
+    fs = out["fsip_decisions"]
+    empty = fs["parties"].isna() | (fs["parties"].astype(str).str.strip() == "")
+    fill = empty & fs["html_url"].isin(parties)
+    fs.loc[fill, "parties"] = fs.loc[fill, "html_url"].map(parties)
+    summary["decision_text"] = {"rows": len(texts), **tsum}
+    summary["fsip_parties_filled"] = int(fill.sum())
     print(summary)
-    if dry or all(v["added"] == 0 for v in summary.values()):
+    changed = any(summary[k]["added"] for k in KINDS) or tsum["fetched"] > 0 or fill.any()
+    if dry or not changed:
         print("dry run" if dry else "nothing new")
         return
     from huggingface_hub import CommitOperationAdd, HfApi
     os.makedirs("out", exist_ok=True)
     ops = []
-    for name, df in out.items():
+    for name, df in {**out, "decision_text": texts}.items():
         df.to_parquet(f"out/{name}.parquet", index=False)
         ops.append(CommitOperationAdd(path_in_repo=f"{name}.parquet", path_or_fileobj=f"out/{name}.parquet"))
     hf_retry(HfApi().create_commit, repo_id=REPO, repo_type="dataset", operations=ops,
-             commit_message="Refresh: " + ", ".join(f"+{v['added']} {k}" for k, v in summary.items()))
+             commit_message="Refresh: " + ", ".join(f"+{summary[k]['added']} {k}" for k in KINDS)
+             + f", text for {tsum['fetched']} rows, {int(fill.sum())} FSIP parties")
 
 
 if __name__ == "__main__":

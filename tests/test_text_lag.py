@@ -95,6 +95,7 @@ def test_build_row_pdf_fallback_empty_scan_and_no_pdf(monkeypatch):
     monkeypatch.setattr(TR, "pdftotext_bytes", lambda b: "Decision text from the PDF.")
     row = TR.build_row(rec(), g, NOW)[0]
     assert (row["text_status"], row["text_source"]) == ("ok_pdf", "pdf")
+    monkeypatch.setattr(TR.ocr, "ocr_pdf_bytes", lambda b: "")  # OCR itself is tested in test_ocr.py
     monkeypatch.setattr(TR, "pdftotext_bytes", lambda b: "")
     row = TR.build_row(rec(), g, NOW)[0]
     assert row["text_status"] == "empty" and "scan" in row["text_note"]

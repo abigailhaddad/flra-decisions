@@ -8,7 +8,7 @@ New decisions are added by a daily GitHub Action (`.github/workflows/refresh.yml
 
 ## Decision text
 
-`decision_text.parquet` has the text of each decision, one row per row of the two tables, joined by `html_url`. It is built from the decision's HTML page on flra.gov: only the decision body (the page's body field), not the title, navigation or footer. The text is FLRA's, with whitespace tidied (old decisions are laid out with spaces in `<pre>` blocks; that layout is flattened). When a page has no decision body, the text comes from the decision's PDF via `pdftotext`, and `text_status` says `ok_pdf`. Rows with no text say why in `text_status`.
+`decision_text.parquet` has the text of each decision, one row per row of the two tables, joined by `html_url`. It is built from the decision's HTML page on flra.gov: only the decision body (the page's body field), not the title, navigation or footer. The text is FLRA's, with whitespace tidied (old decisions are laid out with spaces in `<pre>` blocks; that layout is flattened). When a page has no decision body, the text comes from the decision's PDF via `pdftotext`, and `text_status` says `ok_pdf`. When the PDF is an image scan with no text layer, the text is OCR (tesseract, 300 dpi) and `text_status` says `ok_ocr`. **OCR text may contain recognition errors** (wrong characters in numbers, names and citations, split or dropped words, noise from stamps and signatures); quote from the PDF, not from `ok_ocr` text. Rows with no text say why in `text_status`.
 
 `text_status` values (counts as built 2026-11-16):
 
@@ -16,8 +16,9 @@ New decisions are added by a daily GitHub Action (`.github/workflows/refresh.yml
 |---|---|---|---|
 | `ok` | from the HTML page's decision body | 10,420 | 959 |
 | `ok_pdf` | from the PDF: the page has no body, is cut off, or carries a different decision | 36 | 4 |
+| `ok_ocr` | OCR of an image-scan PDF (`text_source` is `ocr`); may contain recognition errors. These 112 rows are `empty` (110) or `partial` (2) in the 2026-11-16 counts here | 4 | 108 |
 | `partial` | the page is cut off or only points to an attachment, and there is no PDF text; `text` is what the page has | 4 | 0 |
-| `empty` | the page is title-only and the PDF is an image scan with no text layer (no OCR) | 2 | 108 |
+| `empty` | the page is title-only and the PDF is an image scan with no text layer, and OCR found nothing | 2 | 108 |
 
 Pages FLRA serves incorrectly are listed by hand in `src/build_text.py`. `PAGE_INCOMPLETE` covers 7 pages cut off mid-sentence or holding only a pointer. `PAGE_WRONG_DECISION` covers 8 pages that show a different decision; for those, the text comes from the row's PDF and is used only if it contains the row's case number. Many newer FSIP pages (2009 on) leave out the caption, so the case number is only in the PDF. Checks: `checks/text_sample_2026-11-16.md`.
 
@@ -25,8 +26,10 @@ Pages FLRA serves incorrectly are listed by hand in `src/build_text.py`. `PAGE_I
     python src/fetch_text.py --pdfs   # PDFs for pages with no decision body -> raw/text_pdf
     python src/build_text.py          # -> out/decision_text.parquet and out/text_report.json
     python src/check_text.py 30       # live spot-check -> checks/text_sample_<date>.md
+    python src/ocr_backfill.py        # one-off: OCR the scanned PDFs, 1 request/second, resumable -> raw/ocr_backfill/results.jsonl
+    python src/ocr_backfill.py --merge   # latest published decision_text + the OCR rows -> out/decision_text_merged.parquet
 
-The daily job does not add text yet: decisions it adds get rows in the two tables but none in `decision_text.parquet`.
+The daily job adds text for new decisions (OCR included; it needs `tesseract-ocr` and `poppler-utils`, installed in the workflow). The counts above are before OCR was added; `src/ocr_backfill.py` is the one-off that OCR'd the 112 scans already in the table (`partial` and `empty` rows count as above until it is merged and uploaded).
 
 ## Run it
 

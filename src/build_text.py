@@ -12,6 +12,7 @@ text_status:
   ok          text taken from the HTML page's decision body
   ok_pdf      text is from the decision's PDF (pdftotext): the page has no decision body, or is in
               PAGE_INCOMPLETE or PAGE_WRONG_DECISION
+  ok_ocr      (not produced by this build) text from OCR of an image-scan PDF; see src/ocr.py, src/ocr_backfill.py
   wrong_page  the page at html_url carries a different decision (PAGE_WRONG_DECISION) and the PDF
               gave no text with this row's case number; text is left empty rather than give the
               other decision's text

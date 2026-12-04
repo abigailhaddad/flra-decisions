@@ -9,7 +9,8 @@ name: Refresh FLRA decisions
 # 2026-11-28 the ubuntu-24.04 label got an AWS address in 13 of 16 jobs; ubuntu-latest, ubuntu-22.04 and
 # ubuntu-24.04-arm got Azure addresses in all 12 tried. So the refresh runs on ubuntu-24.04 and, if FLRA
 # refuses it, tries again on a fresh runner, up to three times. A refused fetch uploads nothing, so a retry
-# is safe. If the tests fail, or all three tries fail, the run fails and an issue is opened.
+# is safe. If the tests fail, or all three tries fail, the run fails and an issue is opened. After the tries,
+# the report job runs src/health.py on the published data and fails the run if it has a gap.
 
 on:
   schedule:
@@ -38,6 +39,7 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements-dev.txt
       - run: python -m pytest -q tests
+      - run: sudo apt-get install -y --no-install-recommends poppler-utils  # pdftotext, for decisions whose page has no body
       - run: echo "runner address $(curl -4 -s --max-time 10 https://api.ipify.org || echo unknown)"
       - id: refresh
         continue-on-error: true
@@ -75,8 +77,21 @@ jobs:
       issues: write
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+
+      # Fails the run (and so opens the issue below) if the published data has a gap: a decision without
+      # text, recent FSIP rows without parties, missing Authority fields, or a stale source. See src/health.py.
+      # Runs even if every try failed, and never gets skipped.
+      - name: Health check
+        id: health
+        if: ${{ always() }}
+        run: python src/health.py
 
       - name: Did a try succeed?
+        if: ${{ always() }}
         run: |
           echo "try1=${{ needs.try1.result }}/${{ needs.try1.outputs.ok }} try2=${{ needs.try2.result }}/${{ needs.try2.outputs.ok }} try3=${{ needs.try3.result }}/${{ needs.try3.outputs.ok }}"
           if [ "${{ needs.try1.outputs.ok }}" = true ] || [ "${{ needs.try2.outputs.ok }}" = true ] || [ "${{ needs.try3.outputs.ok }}" = true ]; then

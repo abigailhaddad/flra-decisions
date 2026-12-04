@@ -1,8 +1,15 @@
 name: Refresh FLRA decisions
 
-# Daily 11:05 UTC: read the first 5 pages of each FLRA listing (10 requests, 2 seconds apart), add new
-# decisions to the Hugging Face tables, upload only if something was added. Needs the HF_TOKEN secret
-# (write access to abigailhaddad/flra-decisions). A failed run emails the owner.
+# Four slots a day (11:05, 14:05, 17:05, 20:05 UTC): read the first 5 pages of each FLRA listing (10 requests,
+# 2 seconds apart), add new decisions to the Hugging Face tables, upload only if something was added. Needs the
+# HF_TOKEN secret (write access to abigailhaddad/flra-decisions).
+#
+# Why four slots: whether FLRA answers depends on which address the runner gets (below), so a day can fail at
+# 11:05 and work at 17:05. A `gate` job first asks src/refreshed_today.py whether a refresh already succeeded
+# today (UTC) and, if so, skips every other job. Only the last slot (and a manual run) is allowed to fail the
+# run and open the issue; earlier slots that find no working address just say so and wait for the next slot.
+# If even the last slot fails, the Mac fallback (ops/mac_fallback.sh, a launchd agent, 23:00 UTC) refreshes from a
+# home address if the dataset still has no refresh today. See ops/README.md.
 #
 # flra.gov's load balancer (server: awselb/2.0) answers 403 to every request from GitHub's Azure-hosted
 # runners, whatever the User-Agent, and 200 to runners whose traffic leaves from AWS addresses. On
@@ -15,6 +22,9 @@ name: Refresh FLRA decisions
 on:
   schedule:
     - cron: "5 11 * * *"
+    - cron: "5 14 * * *"
+    - cron: "5 17 * * *"
+    - cron: "5 20 * * *"   # last slot: keep in step with `final` in the report job
   workflow_dispatch:
 
 permissions:
@@ -25,11 +35,34 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  try1:
+  gate:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 5
+    outputs:
+      skip: ${{ steps.gate.outputs.skip }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - id: gate
+        run: |
+          if [ "${{ github.event_name }}" = schedule ] && python src/refreshed_today.py --why; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  try1:
+    needs: gate
+    if: needs.gate.outputs.skip != 'true'
+    runs-on: ubuntu-24.04
+    # OCR of scanned PDFs is ~50 s each; src/text_refresh.py caps a run at 20 PDFs / 20 minutes of text work.
+    timeout-minutes: 45
     outputs:
       ok: ${{ steps.refresh.outcome == 'success' }}
+      refused: ${{ steps.refresh.outputs.code == '3' }}
     env:
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
     steps: &try_steps
@@ -43,32 +76,38 @@ jobs:
       - run: echo "runner address $(curl -4 -s --max-time 10 https://api.ipify.org || echo unknown)"
       - id: refresh
         continue-on-error: true
-        run: python src/refresh.py
+        run: |
+          code=0
+          python src/refresh.py || code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"   # 3 = flra.gov answered 403/429
+          exit $code
 
   try2:
-    needs: try1
-    if: needs.try1.outputs.ok != 'true'
+    needs: [gate, try1]
+    if: needs.gate.outputs.skip != 'true' && needs.try1.outputs.ok != 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 45
     outputs:
       ok: ${{ steps.refresh.outcome == 'success' }}
+      refused: ${{ steps.refresh.outputs.code == '3' }}
     env:
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
     steps: *try_steps
 
   try3:
-    needs: try2
-    if: needs.try2.outputs.ok != 'true'
+    needs: [gate, try2]
+    if: needs.gate.outputs.skip != 'true' && needs.try2.outputs.ok != 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 45
     outputs:
       ok: ${{ steps.refresh.outcome == 'success' }}
+      refused: ${{ steps.refresh.outputs.code == '3' }}
     env:
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
     steps: *try_steps
 
   report:
-    needs: [try1, try2, try3]
+    needs: [gate, try1, try2, try3]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -82,20 +121,36 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements.txt
 
+      # `final` = the last slot of the day or a manual run: only then may a problem fail the run and open the issue.
+      # An earlier slot that fails (usually: FLRA refused the runner's address) is retried by the next slot.
+      - name: Is this the last slot?
+        id: slot
+        run: |
+          if [ "${{ github.event_name }}" != schedule ] || [ "${{ github.event.schedule }}" = "5 20 * * *" ]; then
+            echo "final=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "final=false" >> "$GITHUB_OUTPUT"
+          fi
+
       # Fails the run (and so opens the issue below) if the published data has a gap: a decision without
       # text, recent FSIP rows without parties, missing Authority fields, or a stale source. See src/health.py.
-      # Runs even if every try failed, and never gets skipped.
+      # Runs even if every try failed, and never gets skipped. Before the last slot a gap is only logged.
       - name: Health check
         id: health
         if: ${{ always() }}
+        continue-on-error: ${{ steps.slot.outputs.final != 'true' }}
         run: python src/health.py
 
       - name: Did a try succeed?
         if: ${{ always() }}
         run: |
-          echo "try1=${{ needs.try1.result }}/${{ needs.try1.outputs.ok }} try2=${{ needs.try2.result }}/${{ needs.try2.outputs.ok }} try3=${{ needs.try3.result }}/${{ needs.try3.outputs.ok }}"
-          if [ "${{ needs.try1.outputs.ok }}" = true ] || [ "${{ needs.try2.outputs.ok }}" = true ] || [ "${{ needs.try3.outputs.ok }}" = true ]; then
+          echo "gate skip=${{ needs.gate.outputs.skip }} try1=${{ needs.try1.result }}/${{ needs.try1.outputs.ok }} try2=${{ needs.try2.result }}/${{ needs.try2.outputs.ok }} try3=${{ needs.try3.result }}/${{ needs.try3.outputs.ok }}"
+          if [ "${{ needs.gate.outputs.skip }}" = true ]; then
+            echo "a refresh already succeeded today; nothing to do"
+          elif [ "${{ needs.try1.outputs.ok }}" = true ] || [ "${{ needs.try2.outputs.ok }}" = true ] || [ "${{ needs.try3.outputs.ok }}" = true ]; then
             echo "refresh succeeded"
+          elif [ "${{ steps.slot.outputs.final }}" != true ]; then
+            echo "::warning::No try succeeded in this slot; the next slot will try again."
           else
             echo "no try succeeded"; exit 1
           fi
@@ -114,12 +169,20 @@ jobs:
           fi
 
       # Same pattern as opm-cba-archive: one open issue per kind of failure, commented on again by later failures.
+      # Says plainly when the cause is flra.gov refusing (HTTP 403/429) and that the Mac fallback exists.
       - name: Open or comment on issue on failure
         if: failure()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REFUSED: ${{ needs.try1.outputs.refused == 'true' || needs.try2.outputs.refused == 'true' || needs.try3.outputs.refused == 'true' }}
         run: |
           title="Refresh failed"
           body="Run failed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          if [ "$REFUSED" = true ]; then
+            body="$body"$'\n\n'"**Cause: flra.gov answered HTTP 403 (or 429) to GitHub's runners.** FLRA blocks by the runner's address, not by User-Agent (see the comment at the top of .github/workflows/refresh.yml), and a runner on a blocked address gets nothing through. Nothing was uploaded from the refused tries, and this is not a bug in the refresh code. The workflow tried 4 times today (3 runners each)."
+            body="$body"$'\n\n'"**Fallback:** if the Mac launchd agent is installed (ops/README.md), it runs at 18:00 US Eastern, checks that the dataset has no refresh today, and refreshes from a home address; check ~/Library/Logs/flra-refresh/ on the Mac. If the dataset has a \"Refresh:\" commit from today, this issue can be closed. If not, run \`python src/refresh.py\` by hand from a home network."
+          else
+            body="$body"$'\n\n'"The tries were not refused with a 403 from flra.gov; the failure is in the tests, the refresh itself, or the health check. Read the failed step's log. (If the Mac fallback is installed it may still refresh today's data; see ops/README.md.)"
+          fi
           num=$(gh issue list --state open --search "in:title \"$title\"" --json number -q '.[0].number')
           if [ -n "$num" ]; then gh issue comment "$num" --body "$body"; else gh issue create --title "$title" --body "$body"; fi

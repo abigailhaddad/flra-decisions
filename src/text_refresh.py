@@ -29,6 +29,12 @@ PAUSE = 2.0  # seconds between requests to flra.gov
 # Most rows to fetch in one run (about 2 requests each at PAUSE s). More than this is left for the next
 # run; the health check (src/health.py) fails if any decision from the last 14 days is still without text.
 MAX_ROWS_PER_RUN = 60
+# One run must fit the workflow's 45-minute job timeout (refresh.yml). OCR takes about 50 s per scanned PDF, so
+# a run OCRs at most MAX_OCR_PER_RUN PDFs and starts no new row after TIME_BUDGET_S seconds; whatever is left is
+# picked up by the next run (a logged line says how many). Both can be raised for a run on the Mac, which has no
+# job timeout: REFRESH_MAX_OCR, REFRESH_TIME_BUDGET_S.
+MAX_OCR_PER_RUN = int(os.environ.get("REFRESH_MAX_OCR", 20))
+TIME_BUDGET_S = int(os.environ.get("REFRESH_TIME_BUDGET_S", 20 * 60))
 # Statuses that mean "the fetch did not finish": always retried.
 RETRY_ALWAYS = {"fetch_error"}
 # Statuses that can be permanent (a 404, a title-only page, a scanned PDF) but may also be a page FLRA has
@@ -143,19 +149,36 @@ def needs_text(decisions, texts, today=None, recent_days=RECENT_DAYS):
     return sorted(want, key=lambda x: x.get("issuance_date") or "", reverse=True)
 
 
-def update_text(authority, fsip, texts, fetcher, today=None, max_rows=MAX_ROWS_PER_RUN, log=print):
+def used_ocr(row):
+    """True if building this row ran (or tried) OCR, so it counts against the per-run OCR cap."""
+    return row["text_source"] == "ocr" or "ocr" in (row["text_note"] or "").lower()
+
+
+def update_text(authority, fsip, texts, fetcher, today=None, max_rows=MAX_ROWS_PER_RUN, log=print,
+                max_ocr=None, budget_s=None, clock=time.monotonic):
     """Returns (new_texts, fsip_parties, summary). fsip_parties maps html_url -> parties for FSIP rows
     fetched this run. Stops fetching (without raising) if FLRA refuses; rows not reached keep their old state
     and the health check reports them."""
     dec = pd.concat([authority.assign(table="authority"), fsip.assign(table="fsip", citation=None)],
                     ignore_index=True)[["html_url", "table", "citation", "case_number", "pdf_url", "issuance_date"]]
     todo = needs_text(dec, texts, today)
-    summary = {"needed": len(todo), "fetched": 0, "by_status": {}, "left_for_next_run": 0, "refused": False}
+    summary = {"needed": len(todo), "fetched": 0, "by_status": {}, "left_for_next_run": 0, "refused": False,
+               "ocr": 0, "stopped_early": ""}
+    max_ocr = MAX_OCR_PER_RUN if max_ocr is None else max_ocr
+    budget_s = TIME_BUDGET_S if budget_s is None else budget_s
+    start = clock()
     new_rows, parties = [], {}
     for r in todo[:max_rows]:
         if fetcher.refused:
             break
+        if summary["ocr"] >= max_ocr:
+            summary["stopped_early"] = f"OCR cap of {max_ocr} PDFs reached"
+            break
+        if clock() - start > budget_s:
+            summary["stopped_early"] = f"time budget of {budget_s} s used"
+            break
         row, p = build_row(r, fetcher.get)
+        summary["ocr"] += used_ocr(row)
         new_rows.append(row)
         if p:
             parties[r["html_url"]] = p
@@ -164,6 +187,9 @@ def update_text(authority, fsip, texts, fetcher, today=None, max_rows=MAX_ROWS_P
     summary["fetched"] = len(new_rows)
     summary["left_for_next_run"] = len(todo) - len(new_rows)
     summary["refused"] = fetcher.refused
+    if summary["stopped_early"]:
+        log(f"STOPPED EARLY: {summary['stopped_early']}; {summary['left_for_next_run']} of {summary['needed']} "
+            f"decisions still need text and are left for the next run")
     if not new_rows:
         return texts, parties, summary
     new = pd.DataFrame(new_rows, columns=TEXT_COLUMNS)

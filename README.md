@@ -4,7 +4,7 @@ A table of every decision on the Federal Labor Relations Authority's two public 
 
 Metadata and links only (citation, dates, case number, parties, PDF and HTML links).
 
-New decisions are added by a daily GitHub Action (`.github/workflows/refresh.yml`). flra.gov answers 403 to GitHub's Azure-hosted runners whatever the User-Agent, and 200 to runners that reach it from AWS addresses, so the job runs on `ubuntu-24.04` (which mostly gets an AWS address) and tries again on a fresh runner up to three times. If all three are refused, nothing is uploaded and the run opens an issue.
+New decisions are added by a daily GitHub Action (`.github/workflows/refresh.yml`). flra.gov answers 403 to GitHub's Azure-hosted runners whatever the User-Agent, and 200 to runners that reach it from AWS addresses, so the job runs on `ubuntu-24.04` (which mostly gets an AWS address) and tries again on a fresh runner up to three times. It runs in four slots a day (11:05, 14:05, 17:05, 20:05 UTC) and skips once one has succeeded; only the last slot opens an issue (which says if the cause is a 403 from flra.gov). If every slot is refused, a launchd agent on the maintainer's Mac (`ops/`, not installed by default) refreshes from a home address. A run OCRs at most 20 scanned PDFs and stops starting new rows after 20 minutes; the rest wait for the next run.
 
 ## Decision text
 

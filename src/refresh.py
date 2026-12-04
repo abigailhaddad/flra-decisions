@@ -41,11 +41,36 @@ def merge(old, new):
     return pd.concat([new, kept], ignore_index=True)
 
 
+# Exit code when flra.gov answers 403/429. The workflow reads it to say "refused by flra.gov" in the failure
+# report; the other failures exit 1.
+EXIT_REFUSED = 3
+
+
+def get_page(url, get=requests.get, sleep=time.sleep, tries=3, wait=30):
+    """GET one listing page. 5xx and connection errors are retried (wait, 2*wait s); 403/429 never are, because
+    FLRA's refusal depends on the caller's address, so the same address will be refused again. Returns a response
+    (whatever status the last try got) or raises the last connection error."""
+    for i in range(tries):
+        try:
+            r = get(url, headers={"User-Agent": UA}, timeout=60)
+            if r.status_code < 500 or i == tries - 1:
+                return r
+            print(f"HTTP {r.status_code} on {url}; retry {i + 1} in {wait * 2 ** i}s", flush=True)
+        except requests.RequestException as e:
+            if i == tries - 1:
+                raise
+            print(f"{type(e).__name__} on {url}; retry {i + 1} in {wait * 2 ** i}s", flush=True)
+        sleep(wait * 2 ** i)
+
+
 def fetch_new(url, parser, pause=2.0):
     rows = []
     for p in range(PAGES):
         time.sleep(pause)
-        r = requests.get(url.format(p), headers={"User-Agent": UA}, timeout=60)
+        r = get_page(url.format(p))
+        if r.status_code in (403, 429):
+            print(f"STOP: {r.status_code} (refused by flra.gov, not an error in this code) on page {p}; nothing uploaded")
+            sys.exit(EXIT_REFUSED)
         if r.status_code != 200:
             sys.exit(f"STOP: {r.status_code} on page {p}; nothing uploaded")
         d, problems = parser(r.text, p)
@@ -80,6 +105,9 @@ def main():
     changed = any(summary[k]["added"] for k in KINDS) or tsum["fetched"] > 0 or fill.any()
     if dry or not changed:
         print("dry run" if dry else "nothing new")
+        if tsum["refused"] and not dry:
+            print("STOP: flra.gov refused (403/429) while fetching decision text; rows left for the next run")
+            sys.exit(EXIT_REFUSED)
         return
     from huggingface_hub import CommitOperationAdd, HfApi
     os.makedirs("out", exist_ok=True)
@@ -90,6 +118,9 @@ def main():
     hf_retry(HfApi().create_commit, repo_id=REPO, repo_type="dataset", operations=ops,
              commit_message="Refresh: " + ", ".join(f"+{summary[k]['added']} {k}" for k in KINDS)
              + f", text for {tsum['fetched']} rows, {int(fill.sum())} FSIP parties")
+    if tsum["refused"]:  # uploaded what we had; fail the try so another runner (or the Mac) finishes the rest
+        print("STOP: flra.gov refused (403/429) while fetching decision text; uploaded what was fetched")
+        sys.exit(EXIT_REFUSED)
 
 
 if __name__ == "__main__":

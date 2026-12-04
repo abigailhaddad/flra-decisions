@@ -170,6 +170,52 @@ def test_update_text_caps_rows_and_reports_the_rest():
     assert s["fetched"] == 2 and s["left_for_next_run"] == 3 and len(new) == 2
 
 
+def _scan_setup(n=5):
+    a = pd.DataFrame({"html_url": [f"https://x/{i}" for i in range(n)], "citation": "c", "case_number": "n",
+                      "pdf_url": [f"https://x/{i}.pdf" for i in range(n)], "issuance_date": "2026-11-20"})
+    f = pd.DataFrame({"html_url": [], "case_number": [], "pdf_url": [], "issuance_date": []})
+    empty = pd.DataFrame(columns=["html_url", "table", "citation", "case_number", "text_status",
+                                  "text_source", "text_chars", "text"])
+    return a, f, empty
+
+
+def test_update_text_stops_at_the_ocr_cap(monkeypatch):
+    a, f, empty = _scan_setup()
+    monkeypatch.setattr(TR, "pdftotext_bytes", lambda b: "")      # every PDF is a scan
+    monkeypatch.setattr(TR.ocr, "ocr_pdf_bytes", lambda b: "scanned text")
+
+    class F:
+        refused = False
+        get = staticmethod(lambda u: (200, b"x", "") if u.endswith(".pdf") else (200, page("", body="").encode(), ""))
+    logs = []
+    new, _, s = TR.update_text(a, f, empty, F(), today=date(2026, 12, 4), log=logs.append, max_ocr=2)
+    assert s["ocr"] == 2 and s["fetched"] == 2 and s["left_for_next_run"] == 3
+    assert set(new.text_status) == {"ok_ocr"} and "OCR cap" in s["stopped_early"]
+    assert any(l.startswith("STOPPED EARLY") and "3 of 5" in l for l in logs)
+
+
+def test_update_text_stops_at_the_time_budget():
+    a, f, empty = _scan_setup()
+    ticks = iter(range(0, 1000, 100))                             # the fake clock advances 100 s per look
+
+    class F:
+        refused = False
+        get = staticmethod(lambda u: (200, page("T").encode(), ""))
+    new, _, s = TR.update_text(a, f, empty, F(), today=date(2026, 12, 4), log=lambda *_: None, budget_s=250,
+                               clock=lambda: next(ticks))
+    assert s["fetched"] == 2 and "time budget" in s["stopped_early"] and s["left_for_next_run"] == 3
+
+
+def test_update_text_without_a_cap_hit_reports_no_early_stop():
+    a, f, empty = _scan_setup(2)
+
+    class F:
+        refused = False
+        get = staticmethod(lambda u: (200, page("T").encode(), ""))
+    _, _, s = TR.update_text(a, f, empty, F(), today=date(2026, 12, 4), log=lambda *_: None)
+    assert s["stopped_early"] == "" and s["ocr"] == 0
+
+
 # ---- merge keeps backfilled parties ------------------------------------------------------------
 def test_merge_does_not_blank_existing_parties():
     old = pd.DataFrame({"html_url": ["a", "b"], "parties": ["P1", ""]})

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.abigailhaddad.flra-refresh-fallback</string>
+  <key>ProgramArguments</key>
+  <array><string>/bin/bash</string><string>/Users/abigailhaddad/Documents/repos/flra-decisions/ops/mac_fallback.sh</string></array>
+  <!-- 18:00 local (US Eastern; 23:00 UTC in winter, 22:00 in summer). The Action's last slot is 20:05 UTC, so it has
+       had all four slots first. If the Mac is asleep then, launchd runs it once when it wakes. The script does
+       nothing if the dataset was already refreshed today (UTC). -->
+  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>18</integer><key>Minute</key><integer>0</integer></dict>
+  <key>StandardOutPath</key><string>/Users/abigailhaddad/Library/Logs/flra-refresh/launchd.log</string>
+  <key>StandardErrorPath</key><string>/Users/abigailhaddad/Library/Logs/flra-refresh/launchd.log</string>
+</dict>
+</plist>

@@ -141,6 +141,14 @@ jobs:
         continue-on-error: ${{ steps.slot.outputs.final != 'true' }}
         run: python src/health.py
 
+      # Every slot (not only the last) checks how long ago the last successful refresh was. refresh.py leaves a
+      # "Refresh:" commit on Hugging Face on every success (data, or a heartbeat when nothing was new). 36 hours =
+      # a day's slots can all fail and the next day's can still succeed (worst normal gap is about 33 hours), so this
+      # fails only when a whole day was lost; it alerts from whichever run comes next, even if the 20:05 slot never fires.
+      - name: Last successful refresh is recent
+        if: ${{ always() }}
+        run: python src/refreshed_today.py --max-age-hours 36
+
       - name: Did a try succeed?
         if: ${{ always() }}
         run: |
@@ -168,21 +176,17 @@ jobs:
             git push
           fi
 
-      # Same pattern as opm-cba-archive: one open issue per kind of failure, commented on again by later failures.
-      # Says plainly when the cause is flra.gov refusing (HTTP 403/429) and that the Mac fallback exists.
-      - name: Open or comment on issue on failure
-        if: failure()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REFUSED: ${{ needs.try1.outputs.refused == 'true' || needs.try2.outputs.refused == 'true' || needs.try3.outputs.refused == 'true' }}
-        run: |
-          title="Refresh failed"
-          body="Run failed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          if [ "$REFUSED" = true ]; then
-            body="$body"$'\n\n'"**Cause: flra.gov answered HTTP 403 (or 429) to GitHub's runners.** FLRA blocks by the runner's address, not by User-Agent (see the comment at the top of .github/workflows/refresh.yml), and a runner on a blocked address gets nothing through. Nothing was uploaded from the refused tries, and this is not a bug in the refresh code. The workflow tried 4 times today (3 runners each)."
-            body="$body"$'\n\n'"**Fallback:** if the Mac launchd agent is installed (ops/README.md), it runs at 18:00 US Eastern, checks that the dataset has no refresh today, and refreshes from a home address; check ~/Library/Logs/flra-refresh/ on the Mac. If the dataset has a \"Refresh:\" commit from today, this issue can be closed. If not, run \`python src/refresh.py\` by hand from a home network."
-          else
-            body="$body"$'\n\n'"The tries were not refused with a 403 from flra.gov; the failure is in the tests, the refresh itself, or the health check. Read the failed step's log. (If the Mac fallback is installed it may still refresh today's data; see ops/README.md.)"
-          fi
-          num=$(gh issue list --state open --search "in:title \"$title\"" --json number -q '.[0].number')
-          if [ -n "$num" ]; then gh issue comment "$num" --body "$body"; else gh issue create --title "$title" --body "$body"; fi
+  # A separate job so it also fires when the report job times out (cancelled), which a failure() step never sees.
+  notify:
+    needs: [report, try1, try2, try3]
+    if: always()
+    uses: abigailhaddad/topic-mail/.github/workflows/notify.yml@15335284bae4b61bf3212f8d4fb349de39259eed
+    permissions:
+      issues: write
+    with:
+      result: ${{ needs.report.result }}
+      title: Refresh failed
+      body_suffix: >-
+        ${{ (needs.try1.outputs.refused == 'true' || needs.try2.outputs.refused == 'true' || needs.try3.outputs.refused == 'true')
+        && ' - Cause: flra.gov answered HTTP 403/429 to GitHub runners (blocked by address, not a bug in the refresh code; nothing was uploaded from the refused tries). Fallback: the Mac launchd agent in ops/README.md refreshes from a home address; if the dataset has a Refresh: commit from today, close this issue.'
+        || ' - The tries were not refused with a 403: the failure is in the tests, the refresh, the health check, or the last-successful-refresh age check. Read the failed step log.' }}

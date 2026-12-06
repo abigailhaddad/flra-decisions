@@ -90,3 +90,50 @@ def test_gate_marker_file(tmp_path):
 
 def test_today_is_the_utc_date():
     assert T.today_utc(datetime(2026, 12, 4, 23, 59, tzinfo=timezone.utc)) == "2026-12-04"
+
+
+class Commit:
+    def __init__(self, title, when):
+        self.title, self.created_at, self.commit_id = title, when, "abcdef123456"
+
+
+def test_last_refresh_age_counts_heartbeat_and_data_commits_and_skips_others():
+    now = datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc)
+    commits = [Commit("Update README", datetime(2026, 12, 6, 11, 0, tzinfo=timezone.utc)),
+               Commit("Refresh: heartbeat, nothing new", datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)),
+               Commit("Refresh: +3 authority_decisions", datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc))]
+    hours, what = T.last_refresh_age_hours(now, commits)
+    assert hours == 24.0 and "heartbeat" in what
+    assert T.last_refresh_age_hours(now, commits[:1]) is None  # no refresh commit at all
+    assert T.last_refresh_age_hours(now, [object()]) is None  # unreadable
+
+
+def test_max_age_check_fails_when_too_old_or_unreadable(monkeypatch):
+    for ret, code in (((40.0, "x"), 1), ((3.0, "x"), 0), ((36.0, "x"), 0), (None, 1)):
+        monkeypatch.setattr(T, "last_refresh_age_hours", lambda *a, r=ret: r)
+        assert T.check_max_age(36) == code
+
+
+def test_distinct_keys_separates_a_second_decision_under_the_same_url():
+    import pandas as pd
+    old = pd.DataFrame({"html_url": ["https://x/fsip/2026fs_"], "pdf_url": ["a.pdf"], "case_number": ["2026 FSIP 006"]})
+    new = pd.DataFrame({"html_url": ["https://x/fsip/2026fs_", "https://x/fsip/2026fs_", "https://x/fsip/2026fs_-1", "https://x/fsip/2026fs_-1"],
+                        "pdf_url": ["a.pdf", "b.pdf", "c.pdf", "c.pdf"],
+                        "case_number": ["2026 FSIP 006", "2026 FSIP 007", "2026 FSIP 008", "2026 FSIP 008"]})
+    got, n = R.distinct_keys(new, old)
+    assert list(got["html_url"]) == ["https://x/fsip/2026fs_", "https://x/fsip/2026fs_#2026_FSIP_007", "https://x/fsip/2026fs_-1"]
+    assert n == 1
+    merged = R.merge(old, got)
+    assert len(merged) == 3 and merged["html_url"].is_unique
+    # the next run sees the same listing: the same keys, so nothing is added twice
+    again, _ = R.distinct_keys(new, merged)
+    assert sorted(again["html_url"]) == sorted(got["html_url"])
+    assert len(R.merge(merged, again)) == 3
+
+
+def test_distinct_keys_leaves_ordinary_rows_alone():
+    import pandas as pd
+    new = pd.DataFrame({"html_url": ["u1", "u2"], "pdf_url": ["a", None], "case_number": ["1", "2"]})
+    old = pd.DataFrame({"html_url": ["u2"], "pdf_url": [None], "case_number": ["2"]})
+    got, n = R.distinct_keys(new, old)
+    assert list(got["html_url"]) == ["u1", "u2"] and n == 0

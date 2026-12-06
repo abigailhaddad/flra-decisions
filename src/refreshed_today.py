@@ -9,6 +9,7 @@
 A successful GitHub run is NOT evidence: a slot whose tries were all refused still ends "success" (the tries
 continue on error so the next slot can retry), so counting it would skip the rest of the day. The cost: on a day
 with nothing new (no commit), every slot refreshes again, a few listing-page requests each.
+With --max-age-hours N it instead checks how long ago the last successful refresh was (exit 1 if over N).
 If a source cannot be reached it counts as "no evidence", so a failed lookup can cause one extra refresh but
 never a skipped one.
 """
@@ -37,6 +38,24 @@ def hf_commit_today(day):
     return None
 
 
+def last_refresh_age_hours(now=None, commits=None):
+    """(hours since the newest Hugging Face commit whose title starts "Refresh:", its description), or None when the
+    Hub cannot be read or no such commit exists. refresh.py writes one on every successful run: a data commit when
+    something was added, otherwise a "Refresh: heartbeat" commit."""
+    now = now or datetime.now(timezone.utc)
+    try:
+        if commits is None:
+            from huggingface_hub import HfApi
+            commits = HfApi().list_repo_commits(REPO, repo_type="dataset")
+        for c in commits:
+            if c.title.startswith("Refresh:"):
+                hours = (now - c.created_at.astimezone(timezone.utc)).total_seconds() / 3600
+                return hours, f"{c.commit_id[:8]} '{c.title[:60]}' at {c.created_at.isoformat()}"
+    except Exception:
+        return None
+    return None
+
+
 def marker_today(day, marker_dir=None):
     marker_dir = marker_dir or os.environ.get("FLRA_MARKER_DIR")
     if not marker_dir:
@@ -59,7 +78,24 @@ def evidence(day=None):
     return None
 
 
+def check_max_age(limit):
+    """Exit code 1 when the last successful refresh is older than `limit` hours or cannot be found, else 0. Run by every
+    slot of the workflow, so a missed final slot is caught by whichever run comes next."""
+    got = last_refresh_age_hours()
+    if got is None:
+        print("FAILED: could not read the last successful refresh from Hugging Face")
+        return 1
+    hours, what = got
+    print(f"last successful refresh {hours:.1f} hours ago (limit {limit:g}): {what}")
+    if hours > limit:
+        print(f"FAILED: no successful refresh for {hours:.1f} hours")
+        return 1
+    return 0
+
+
 if __name__ == "__main__":
+    if "--max-age-hours" in sys.argv:
+        sys.exit(check_max_age(float(sys.argv[sys.argv.index("--max-age-hours") + 1])))
     found = evidence()
     if "--why" in sys.argv or found:
         print(found or "no successful refresh found for today (UTC)")

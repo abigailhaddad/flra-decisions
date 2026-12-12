@@ -125,3 +125,42 @@ def parse_fsip_page(page_html, page_no=None):
             problems.append({"page": page_no, "why": "no date", "case": rec["case_number"]})
         decisions.append(rec)
     return decisions, problems
+
+
+def parse_alj_page(page_html, page_no=None):
+    """ALJ listing (https://www.flra.gov/decisions/alj-decisions): a metadata row (issuance date, case
+    number, judge, disposition) then a links row (PDF, HTML page, parties). The listing has no citation. A row pair that
+    doesn't match comes back in `problems`."""
+    rows = ROW.findall(page_html)
+    decisions, problems = [], []
+    i = 0
+    while i < len(rows):
+        meta = dict(CELL.findall(rows[i][1]))
+        if "judge" not in meta or i + 1 >= len(rows):
+            problems.append({"page": page_no, "row": i, "why": "not a metadata row", "text": text(rows[i][1])[:200]})
+            i += 1
+            continue
+        links = rows[i + 1][1]
+        i += 2
+        t = re.search(r'<time datetime="(\d{4}-\d{2}-\d{2})', meta.get("issuance-date", ""))
+        pdf = html = None
+        for href, label in re.findall(r'<a[^>]*href="([^"]+)"[^>]*>(.*?)</a>', links, re.S):
+            lab = text(label)
+            if href.startswith("/themes"):
+                continue
+            if lab.startswith("PDF") and not pdf:
+                pdf = urljoin(BASE, href)
+            elif lab == "HTML" and not html:
+                html = urljoin(BASE, href)
+        size = re.search(r"c-file__size\">\(([\d.,]+ [KM]B)\)", links)
+        parties = re.search(r'<td colspan="\d+">(.*?)</td>', links, re.S)
+        rec = {"case_number": text(meta.get("case-number-", "")), "issuance_date": t.group(1) if t else None,
+               "judge": text(meta["judge"]), "disposition": text(meta.get("disposition", "")),
+               "parties": text(parties.group(1)) if parties else "", "pdf_url": pdf, "html_url": html,
+               "pdf_size": size.group(1) if size else None, "listing_page": page_no}
+        if not (pdf or html):
+            problems.append({"page": page_no, "why": "no PDF or HTML link", "case": rec["case_number"]})
+        if not t:
+            problems.append({"page": page_no, "why": "no date", "case": rec["case_number"]})
+        decisions.append(rec)
+    return decisions, problems

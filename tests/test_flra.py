@@ -71,3 +71,22 @@ def test_date_sorted_page_reads_the_active_column():
     assert len(d) == 10 and p == []
     assert d[0]["citation"] == "01 FLRA 75" and d[0]["issuance_date"] == "1979-01-23"
     assert all(r["issuance_date"] for r in d)
+
+
+def test_alj_page_new():
+    d, p = flra.parse_alj_page(load("alj_new.html"), 0)
+    assert len(d) == 3 and p == []
+    first = d[0]
+    assert first["case_number"] == "SF-CA-22-0372" and first["issuance_date"] == "2025-06-23"
+    assert first["judge"] == "Richard A. Pearson" and first["disposition"] == "Final"
+    assert first["pdf_url"] == "https://www.flra.gov/system/files/decisions/SF-CA-22-0372.pdf" and first["pdf_size"] == "10.82 MB"
+    assert first["html_url"].startswith("https://www.flra.gov/decisions/alj-decisions/")
+    assert first["parties"].startswith("U.S. DEPARTMENT OF AGRICULTURE")
+    assert d[1]["case_number"] == "WA-CA-21-0018 & WA-CA-22-0433"   # the entity is unescaped; the PDF name keeps %26
+
+
+def test_alj_page_last_page_of_the_listing_is_the_oldest():
+    d, p = flra.parse_alj_page(load("alj_old.html"), 101)
+    assert len(d) == 7 and p == []
+    assert all(r["pdf_url"] and r["html_url"] and r["parties"] and r["issuance_date"] for r in d)
+    assert min(r["issuance_date"] for r in d) == "1991-07-23"

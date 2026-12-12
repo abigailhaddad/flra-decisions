@@ -1,12 +1,14 @@
 # flra-decisions
 
-A table of every decision on the Federal Labor Relations Authority's two public listings (Authority decisions and Federal Service Impasses Panel decisions), on Hugging Face: https://huggingface.co/datasets/abigailhaddad/flra-decisions. Not affiliated with the FLRA.
+A table of every decision on the Federal Labor Relations Authority's three public listings (Authority, Federal Service Impasses Panel and Administrative Law Judge decisions), on Hugging Face: https://huggingface.co/datasets/abigailhaddad/flra-decisions. Not affiliated with the FLRA.
 
 Metadata and links only (citation, dates, case number, parties, PDF and HTML links).
 
 New decisions are added by a daily GitHub Action (`.github/workflows/refresh.yml`). flra.gov answers 403 to GitHub's Azure-hosted runners whatever the User-Agent, and 200 to runners that reach it from AWS addresses, so the job runs on `ubuntu-24.04` (which mostly gets an AWS address) and tries again on a fresh runner up to three times. It runs in four slots a day (11:05, 14:05, 17:05, 20:05 UTC) and skips once one has succeeded; only the last slot opens an issue (which says if the cause is a 403 from flra.gov). If every slot is refused, a launchd agent on the maintainer's Mac (`ops/`, not installed by default) refreshes from a home address. A run OCRs at most 20 scanned PDFs and stops starting new rows after 20 minutes; the rest wait for the next run.
 
 ## Decision text
+
+`alj_decisions.parquet`: 1,017 Administrative Law Judge decisions, 1991-07-23 to 2025-06-23, from https://www.flra.gov/decisions/alj-decisions (case number, issuance date, judge, disposition, parties, PDF and HTML links; 6 have no PDF link). Read 2026-12-12 newest first and oldest first; the union of the two passes equals the listing's own total of 1,017. No text yet: `decision_text.parquet` covers only the Authority and FSIP tables. The daily refresh adds new ALJ decisions from the first pages of the listing.
 
 `decision_text.parquet` has the text of each decision, one row per row of the two tables, joined by `html_url`. It is built from the decision's HTML page on flra.gov: only the decision body (the page's body field), not the title, navigation or footer. The text is FLRA's, with whitespace tidied (old decisions are laid out with spaces in `<pre>` blocks; that layout is flattened). When a page has no decision body, the text comes from the decision's PDF via `pdftotext`, and `text_status` says `ok_pdf`. When the PDF is an image scan with no text layer, the text is OCR (tesseract, 300 dpi) and `text_status` says `ok_ocr`. **OCR text may contain recognition errors** (wrong characters in numbers, names and citations, split or dropped words, noise from stamps and signatures); quote from the PDF, not from `ok_ocr` text. Rows with no text say why in `text_status`.
 

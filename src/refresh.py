@@ -1,4 +1,4 @@
-"""Daily refresh: read the first pages of FLRA's two listings, merge into the Hugging Face tables, upload.
+"""Daily refresh: read the first pages of FLRA's three listings (Authority, FSIP, ALJ), merge into the Hugging Face tables, upload.
 
     python src/refresh.py            # needs HF_TOKEN
     python src/refresh.py --dry-run
@@ -25,7 +25,11 @@ UA = "abigailhaddad-research (github.com/abigailhaddad/flra-decisions)"
 REPO = "abigailhaddad/flra-decisions"
 PAGES = 5
 KINDS = {"authority_decisions": ("https://www.flra.gov/decisions/authority-decisions?page={}", flra.parse_page),
-         "fsip_decisions": ("https://www.flra.gov/decisions/fsip-decisions?page={}", flra.parse_fsip_page)}
+         "fsip_decisions": ("https://www.flra.gov/decisions/fsip-decisions?page={}", flra.parse_fsip_page),
+         "alj_decisions": ("https://www.flra.gov/decisions/alj-decisions?page={}", flra.parse_alj_page)}
+# alj_decisions has no listing_page column: it was built by src/backfill_alj.py from two passes of the listing (newest
+# and oldest first), so a page number would mean different things on different rows. No text is fetched for it yet.
+NO_LISTING_PAGE = {"alj_decisions"}
 
 
 def merge(old, new):
@@ -134,7 +138,10 @@ def main():
     out, summary = {}, {}
     for name, (url, parser) in KINDS.items():
         old = hf_retry(pd.read_parquet, f"https://huggingface.co/datasets/{REPO}/resolve/main/{name}.parquet")
-        new, collisions = distinct_keys(fetch_new(url, parser), old)
+        listed = fetch_new(url, parser)
+        if name in NO_LISTING_PAGE:
+            listed = listed.drop(columns="listing_page", errors="ignore")
+        new, collisions = distinct_keys(listed, old)
         if collisions:
             print(f"{name}: {collisions} listed rows share an html_url with a different decision; keyed <html_url>#<case number>")
         merged = merge(old, new)

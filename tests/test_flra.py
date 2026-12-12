@@ -90,3 +90,16 @@ def test_alj_page_last_page_of_the_listing_is_the_oldest():
     assert len(d) == 7 and p == []
     assert all(r["pdf_url"] and r["html_url"] and r["parties"] and r["issuance_date"] for r in d)
     assert min(r["issuance_date"] for r in d) == "1991-07-23"
+
+
+def test_health_alj_fields_flags_a_row_missing_its_date():
+    import health as H
+    import pandas as pd
+    a = pd.DataFrame(columns=["citation", "case_number", "issuance_date", "parties_or_detail", "html_url"])
+    f = pd.DataFrame(columns=["case_number", "issuance_date", "parties", "html_url"])
+    t = pd.DataFrame(columns=["html_url", "text_status"])
+    alj = pd.DataFrame([{"case_number": "SF-CA-22-0372", "issuance_date": "2025-06-23", "pdf_url": "x.pdf", "html_url": "h1"},
+                        {"case_number": "AT-CA-1", "issuance_date": None, "pdf_url": None, "html_url": "h2"}])
+    res = {r["name"]: r for r in H.run_checks(a, f, t, alj=alj)}
+    assert not res["alj_fields"]["ok"] and len(res["alj_fields"]["rows"]) == 1
+    assert "alj_fields" not in {r["name"] for r in H.run_checks(a, f, t)}   # optional: old callers unchanged

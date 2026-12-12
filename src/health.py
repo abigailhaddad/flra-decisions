@@ -11,6 +11,8 @@ Checks (each prints PASS/FAIL, and the rows behind a FAIL are listed):
   3 recent_fsip_have_parties        every FSIP decision issued in the last RECENT_DAYS has `parties`
   4 recent_authority_fields         recent Authority rows have citation, case_number, issuance_date, parties_or_detail
   5 source_not_stale                the newest decision in either table is not older than STALE_DAYS
+  6 alj_fields                      every ALJ decision has case_number, issuance_date and a PDF or HTML link
+                                    (ALJ decisions are rare since 2025, so they are left out of the staleness check)
 
 "Recent" is by issuance date, because the tables carry no added-on date. A scanned PDF is OCR'd (ok_ocr); one that
 OCR cannot read stays empty and fails check 2 for RECENT_DAYS days; that is deliberate (someone should look).
@@ -40,7 +42,7 @@ def _blank(s):
     return s.isna() | (s.astype(str).str.strip() == "")
 
 
-def run_checks(authority, fsip, texts, today=None):
+def run_checks(authority, fsip, texts, today=None, alj=None):
     """Returns a list of dicts: name, ok, detail, rows (list of strings, the offenders)."""
     today = today or date.today()
     recent_from = (today - timedelta(days=RECENT_DAYS)).isoformat()
@@ -81,6 +83,11 @@ def run_checks(authority, fsip, texts, today=None):
     stale = [f"newest decision is {newest or 'none'}; cutoff {stale_before}"] if not newest or newest < stale_before else []
     res.append({"name": "source_not_stale", "ok": not stale, "checked": len(dates),
                 "detail": f"newest decision {newest}, must be on/after {stale_before}", "rows": stale})
+    if alj is not None:
+        bl = {c: _blank(alj[c]) for c in ("case_number", "issuance_date", "pdf_url", "html_url")}
+        bad_mask = bl["case_number"] | bl["issuance_date"] | (bl["pdf_url"] & bl["html_url"])
+        badj = [f"{r.case_number} ({r.issuance_date}) {r.html_url}" for r in alj[bad_mask].itertuples()]
+        add("alj_fields", badj, len(alj), "ALJ rows miss case_number, issuance_date or both links")
     return res
 
 
@@ -95,12 +102,12 @@ def render(results, today=None):
     return "\n".join(lines)
 
 
-def main(authority=None, fsip=None, texts=None, today=None):
+def main(authority=None, fsip=None, texts=None, today=None, alj=None):
     if authority is None:
         from hf_retry import hf_retry
         get = lambda n: hf_retry(pd.read_parquet, f"https://huggingface.co/datasets/{REPO}/resolve/main/{n}.parquet")
-        authority, fsip, texts = get("authority_decisions"), get("fsip_decisions"), get("decision_text")
-    results = run_checks(authority, fsip, texts, today)
+        authority, fsip, texts, alj = get("authority_decisions"), get("fsip_decisions"), get("decision_text"), get("alj_decisions")
+    results = run_checks(authority, fsip, texts, today, alj)
     out = render(results, today)
     print(out)
     if os.environ.get("GITHUB_STEP_SUMMARY"):

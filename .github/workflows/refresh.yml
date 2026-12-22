@@ -30,6 +30,11 @@ on:
 permissions:
   contents: read
 
+# huggingface_hub gives up on a response after 10 s by default. On 2026-12-22 the Hub saved each heartbeat commit but
+# did not answer in that time, so a refresh that had worked was counted as failed.
+env:
+  HF_HUB_DOWNLOAD_TIMEOUT: "60"   # also covers the wait for a commit's response
+
 concurrency:
   group: refresh
   cancel-in-progress: false

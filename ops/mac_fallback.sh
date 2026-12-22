@@ -21,6 +21,9 @@ export FLRA_MARKER_DIR="$LOGDIR"
 # No 45-minute job limit here: allow a long OCR backlog (about 50 s per scanned PDF).
 export REFRESH_MAX_OCR="${REFRESH_MAX_OCR:-200}" REFRESH_TIME_BUDGET_S="${REFRESH_TIME_BUDGET_S:-7200}"
 
+# Seconds to wait for Hugging Face to answer, commits included (default 10; see refresh.yml).
+export HF_HUB_DOWNLOAD_TIMEOUT=60
+
 say() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*" >> "$LOG"; }
 notify() { osascript -e "display notification \"$1\" with title \"FLRA refresh fallback\"" >/dev/null 2>&1; }
 run() { (cd "$REPO" && uv run --quiet --with-requirements requirements.txt "$@") >> "$LOG" 2>&1; }

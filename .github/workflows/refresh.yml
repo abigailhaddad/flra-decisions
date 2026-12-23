@@ -53,7 +53,7 @@ jobs:
       - run: pip install -r requirements.txt
       - id: gate
         run: |
-          if [ "${{ github.event_name }}" = schedule ] && python src/refreshed_today.py --why; then
+          if [ "${{ github.event_name }}" = schedule ] && python src/refreshed_today.py --why --slot "${{ github.event.schedule }}"; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"

@@ -2,8 +2,11 @@
 
     python src/refreshed_today.py            # used by the workflow's gate job and by ops/mac_fallback.sh
     python src/refreshed_today.py --why      # also say which evidence was found
+    python src/refreshed_today.py --slot "5 20 * * *"   # the day that slot was due, even if it starts after midnight
 
-"Today" is the UTC date. Evidence, any one is enough:
+"Today" is the UTC date. GitHub can start a slot hours late (on 2026-12-23 the 20:05 slot started at 00:11), so the
+workflow passes the slot's cron line with --slot and a slot that starts after midnight is judged by the day it was due.
+Evidence, any one is enough:
   1. a Hugging Face commit today whose message starts "Refresh:" (what refresh.py writes, wherever it ran);
   2. the Mac fallback's own marker file (path in $FLRA_MARKER_DIR), written after its successful run.
 A successful GitHub run is NOT evidence: a slot whose tries were all refused still ends "success" (the tries
@@ -14,7 +17,7 @@ If a source cannot be reached it counts as "no evidence", so a failed lookup can
 never a skipped one.
 """
 import os, sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 
 REPO = "abigailhaddad/flra-decisions"
@@ -23,6 +26,16 @@ WORKFLOW = "refresh.yml"
 
 def today_utc(now=None):
     return (now or datetime.now(timezone.utc)).date().isoformat()
+
+
+def slot_day(cron, now=None):
+    """UTC date on which the daily slot `cron` ("minute hour * * *") was last due."""
+    now = now or datetime.now(timezone.utc)
+    minute, hour, *rest = cron.split()
+    if rest != ["*", "*", "*"]:
+        raise ValueError(f"not a once-a-day cron line: {cron!r}")
+    due = now.replace(hour=int(hour), minute=int(minute), second=0, microsecond=0)
+    return today_utc(due if due <= now else due - timedelta(days=1))
 
 
 def hf_commit_today(day):
@@ -96,7 +109,8 @@ def check_max_age(limit):
 if __name__ == "__main__":
     if "--max-age-hours" in sys.argv:
         sys.exit(check_max_age(float(sys.argv[sys.argv.index("--max-age-hours") + 1])))
-    found = evidence()
+    day = slot_day(sys.argv[sys.argv.index("--slot") + 1]) if "--slot" in sys.argv else today_utc()
+    found = evidence(day)
     if "--why" in sys.argv or found:
-        print(found or "no successful refresh found for today (UTC)")
+        print(found or f"no successful refresh found for {day} (UTC)")
     sys.exit(0 if found else 1)

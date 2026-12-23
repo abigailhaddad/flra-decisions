@@ -137,3 +137,11 @@ def test_distinct_keys_leaves_ordinary_rows_alone():
     old = pd.DataFrame({"html_url": ["u2"], "pdf_url": [None], "case_number": ["2"]})
     got, n = R.distinct_keys(new, old)
     assert list(got["html_url"]) == ["u1", "u2"] and n == 0
+
+
+def test_late_slot_is_judged_by_the_day_it_was_due():
+    utc = lambda *a: datetime(*a, tzinfo=timezone.utc)
+    assert T.slot_day("5 20 * * *", utc(2026, 12, 23, 0, 12)) == "2026-12-22"  # run 51205520174
+    assert T.slot_day("5 20 * * *", utc(2026, 12, 22, 1, 59)) == "2026-12-21"  # run 50949548068
+    assert T.slot_day("5 20 * * *", utc(2026, 12, 22, 21, 52)) == "2026-12-22"
+    assert T.slot_day("5 11 * * *", utc(2026, 12, 22, 17, 55)) == "2026-12-22"
